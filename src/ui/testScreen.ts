@@ -30,6 +30,10 @@ export interface TestHooks {
 const PREVENT = new Set(["'", '/', ' ', 'Tab', 'Backspace']);
 
 export class TestScreen {
+  /** Hands overlay preference (per-viewer convenience, default on). */
+  static handsOn: boolean = (() => {
+    try { return localStorage.getItem('sintype.hands') !== '0'; } catch { return true; }
+  })();
   readonly el: HTMLElement;
   private cap!: Capture;
   private readonly textEl = h('div', { class: 'text' });
@@ -54,7 +58,15 @@ export class TestScreen {
     this.cfg = cfg;
     this.hooks = hooks;
     this.stopOnError = cfg.stopOnError;
-    this.kb = new Keyboard();
+    this.kb = new Keyboard(undefined, { hands: TestScreen.handsOn });
+    const hands = h('input', { type: 'checkbox', id: 'hands' }) as HTMLInputElement;
+    hands.checked = TestScreen.handsOn;
+    hands.addEventListener('change', () => {
+      TestScreen.handsOn = hands.checked;
+      try { localStorage.setItem('sintype.hands', hands.checked ? '1' : '0'); } catch { /* storage unavailable */ }
+      this.kb.setHands(hands.checked);
+      hands.blur();
+    });
     const soe = h('input', { type: 'checkbox', id: 'soe' }) as HTMLInputElement;
     soe.checked = this.stopOnError;
     soe.addEventListener('change', () => {
@@ -86,6 +98,7 @@ export class TestScreen {
         'div',
         { class: 'test-controls' },
         h('label', {}, soe, ' Stop on error'),
+        h('label', {}, hands, ' Hands'),
         h('label', {}, heat, ' Heatmap'),
         h('span', { class: 'hint' }, 'Esc restart · Tab next'),
       ),
@@ -102,6 +115,7 @@ export class TestScreen {
     document.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     window.clearInterval(this.timer);
+    this.kb.destroy();
   }
 
   reset(): void {

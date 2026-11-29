@@ -100,3 +100,13 @@ table.grid { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
   .kb-key { height: 30px; font-size: 0.7rem; }
   .fingers { grid-template-columns: repeat(3, 1fr); }
 }
+
+/* animated hands overlay */
+.kb-board { position: relative; }
+.kb-board.with-hands { padding-bottom: 120px; }
+.hands { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.hand-tip.active { animation: tap 0.9s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes tap { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.8); } }
+.kb-label { font-size: 0.8rem; opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) { .hand-tip.active { animation: none; } }
+@media (max-width: 640px) { .kb-board.with-hands { padding-bottom: 80px; } }

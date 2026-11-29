@@ -5,6 +5,7 @@
 import { type Finger, FINGER_LABEL, correctShiftFor, fingerForCode } from '../data/fingerMap';
 import { ROWS, keyForChar } from '../data/layout';
 import { h } from './dom';
+import { Hands } from './hands';
 
 export const FINGER_COLOR: Record<Finger, string> = {
   LP: '#e06c75',
@@ -31,8 +32,11 @@ export class Keyboard {
   private readonly label: HTMLElement;
   private heat: Map<string, number | null> | null = null;
   private onKeyClick: ((code: string) => void) | undefined;
+  private readonly board: HTMLElement;
+  private hands: Hands | null = null;
+  private lastChar: string | undefined;
 
-  constructor(onKeyClick?: (code: string) => void) {
+  constructor(onKeyClick?: (code: string) => void, opts: { hands?: boolean } = {}) {
     this.onKeyClick = onKeyClick;
     this.label = h('div', { class: 'kb-label' }, ' ');
     const rows = ROWS.map((row) =>
@@ -56,8 +60,29 @@ export class Keyboard {
         }),
       ),
     );
-    this.el = h('div', { class: 'keyboard' }, this.label, ...rows, this.legend());
+    this.board = h('div', { class: 'kb-board' }, ...rows);
+    this.el = h('div', { class: 'keyboard' }, this.label, this.board, this.legend());
     this.paint();
+    this.setHands(opts.hands ?? false);
+  }
+
+  /** Shows or hides the animated hands overlay. */
+  setHands(on: boolean): void {
+    if (on && !this.hands) {
+      this.hands = new Hands(this.board, this.keys, FINGER_COLOR);
+      this.board.classList.add('with-hands');
+      this.board.append(this.hands.el);
+      this.hands.point(this.lastChar, false);
+    } else if (!on && this.hands) {
+      this.hands.destroy();
+      this.hands.el.remove();
+      this.hands = null;
+      this.board.classList.remove('with-hands');
+    }
+  }
+
+  destroy(): void {
+    this.hands?.destroy();
   }
 
   private legend(): HTMLElement {
@@ -92,6 +117,8 @@ export class Keyboard {
 
   /** Highlights the key (and correct Shift) for the next expected char. */
   highlight(ch: string | undefined): void {
+    if (ch !== this.lastChar || ch === undefined) this.hands?.point(ch);
+    this.lastChar = ch;
     for (const el of this.keys.values()) el.classList.remove('next', 'next-shift');
     if (ch === undefined) {
       this.label.textContent = ' ';

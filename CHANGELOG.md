@@ -2,6 +2,14 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.0] - 2026-11-29
+
+### Added
+- Animated hands overlay on the test-screen keyboard (`src/ui/hands.ts`): fingertips rest on the home row; the finger for the next key glides to it and lights up in its finger colour; the opposite pinky glides to Shift for capitals. "Hands" toggle (default on, remembered in localStorage). Respects `prefers-reduced-motion` for the tap pulse.
+
+### Changed
+- Finger text label above the keyboard made smaller (hands are now the primary cue).
+
 ## [0.5.0] - 2026-11-29
 
 All SPEC build phases delivered in one change, at the user's request (overrides the SPEC's stop-after-each-phase rule).
