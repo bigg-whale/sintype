@@ -1,0 +1,45 @@
+# PROJECT_MAP
+
+- last_verified: initial commit / 2026-11-29
+
+## Purpose
+Single-user typing coach (SPEC.md). Browser-only SPA; no backend, no network calls, no LLM.
+
+## Tree
+```
+index.html               Vite entry HTML
+src/main.ts              Bootstrap: opens IndexedDB, starts App
+src/data/                Static data: fingerMap.ts (code→finger, Shift rule), layout.ts (ANSI rows, char→key), words.ts
+src/engine/              Pure logic, no DOM: types, capture, metrics, rng, stats, generate, lessons
+src/storage/db.ts        idb wrapper: sessions, keyState, settings; export/import
+src/ui/                  DOM: app (router + views + step sequencing), testScreen, keyboard, report, charts, dom helper, styles.css
+tests/                   Vitest suites (+ helpers.ts keystroke simulator)
+.github/workflows/       deploy.yml: check + GitHub Pages deploy
+docs/                    This documentation set
+```
+
+## Entry points and commands
+- Dev: `npm run dev`. Gate: `npm run check`. Tests: `npm test`.
+- Routes (hash): `#/`, `#/daily`, `#/assessment`, `#/lessons`, `#/practice`, `#/report`, `#/progress`, `#/history`, `#/key/<KeyboardEvent.code>`, `#/data`.
+
+## Conventions
+- Keys are identified by `KeyboardEvent.code` (physical key), never by character. Capitals map to the same key as their lowercase.
+- `src/engine` must stay DOM-free so it is unit-testable in Node.
+- UI writes text with `textContent` only (`h()` helper); no `innerHTML`.
+- Generators take an `Rng` (seeded in tests).
+
+## Invariants
+- Stats count only `first === true` keystrokes; a Backspace-fixed error remains an error.
+- `latency` is null for the first keystroke of a test and for gaps > 2000 ms.
+- Raw keystrokes are stored per session; any score can be recomputed from them.
+- Weakness is null below 20 samples (keys) / 15 (bigrams).
+
+## Gotchas
+- IndexedDB is per origin: localhost and the GitHub Pages site hold separate histories.
+- `vite.config.ts` uses `base: './'` so the build works under `/<repo>/`.
+- In non-stop mode a wrong final character ends the test (cursor reaches end).
+
+## Glossary
+- **First attempt**: the first keystroke aimed at a text position.
+- **Slowness**: key median latency / overall median latency.
+- **Improving**: key state set by a mini test (≥96% accuracy, median ≤ overall median); halves the key's lesson weight.

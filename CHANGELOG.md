@@ -1,0 +1,16 @@
+# Changelog
+
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.5.0] - 2026-11-29
+
+All SPEC build phases delivered in one change, at the user's request (overrides the SPEC's stop-after-each-phase rule).
+
+### Added
+- Phase 1: test screen (dark monospace, current char underlined, errors red, live WPM/accuracy, stop-on-error, Esc restart, Tab next); keystroke capture per SPEC §1; IndexedDB storage of raw keystrokes; finger map; on-screen keyboard with finger colours, next-key highlight, finger label and opposite-hand Shift highlight.
+- Phase 2: stats engine (EW-weighted weakness score, bigrams, confusion pairs, same-hand Shift, per-finger stats, confidence); 10-test assessment with guaranteed 25+ occurrences per key; assessment report.
+- Phase 3: heatmap keyboard mode; finger view.
+- Phase 4: adaptive lessons (isolation, bigram, word, sentence) each followed by a mini test; "improving" key state; daily session.
+- Phase 5: progress charts (canvas), per-key detail page, session history, JSON export/import.
+- GitHub Pages deployment via GitHub Actions (SHA-pinned actions).
+- 44 Vitest unit tests covering capture, metrics, stats, generation, lessons and storage.

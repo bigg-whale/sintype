@@ -1,0 +1,473 @@
+/**
+ * Application shell: hash router, views, and step sequencing for the
+ * assessment, lessons and daily session.
+ */
+import { FINGER_LABEL, fingerForCode } from '../data/fingerMap';
+import { keyForChar, keyLabel } from '../data/layout';
+import { assessmentTexts, generalTest } from '../engine/generate';
+import { type LessonType, type Step, buildLesson, dailySession, effectiveWeakness, topWeak } from '../engine/lessons';
+import { median } from '../engine/metrics';
+import { createRng } from '../engine/rng';
+import { type Analysis, analyze, confusionsForKey, evaluateMini, weaknessTimeline, weakestKeys } from '../engine/stats';
+import type { KeyState, SessionRecord } from '../engine/types';
+import {
+  type DB,
+  allKeyStates,
+  allSessions,
+  exportAll,
+  getSetting,
+  importAll,
+  newUid,
+  parseExport,
+  saveSession,
+  setKeyState,
+  setSetting,
+} from '../storage/db';
+import { lineChart } from './charts';
+import { fixed, h, ms, pct, showChar } from './dom';
+import { FINGER_COLOR } from './keyboard';
+import { confidenceBadge, confusionNote, fullReport, heatMap } from './report';
+import { TestScreen } from './testScreen';
+
+interface State {
+  db: DB;
+  sessions: SessionRecord[];
+  keyStates: KeyState[];
+  numbers: boolean;
+}
+
+const SERIES_COLORS = ['#e06c75', '#e5a050', '#d7c55a', '#7fc06b', '#4fb7a8', '#5c9ee6', '#a27be0', '#d36fc0'];
+
+export class App {
+  private readonly root: HTMLElement;
+  private readonly main = h('main', { class: 'main' });
+  private st!: State;
+  private cleanup: (() => void) | null = null;
+  private cachedAnalysis: { n: number; a: Analysis } | null = null;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+  }
+
+  async start(db: DB): Promise<void> {
+    this.st = {
+      db,
+      sessions: await allSessions(db),
+      keyStates: await allKeyStates(db),
+      numbers: await getSetting(db, 'numbers', false),
+    };
+    const nav = h(
+      'nav',
+      { class: 'nav' },
+      h('a', { href: '#/', class: 'brand' }, 'SinType'),
+      ...[
+        ['#/daily', 'Daily'],
+        ['#/assessment', 'Assessment'],
+        ['#/lessons', 'Lessons'],
+        ['#/practice', 'Test'],
+        ['#/report', 'Report'],
+        ['#/progress', 'Progress'],
+        ['#/history', 'History'],
+        ['#/data', 'Data'],
+      ].map(([href, t]) => h('a', { href: href as string }, t as string)),
+    );
+    this.root.replaceChildren(nav, this.main);
+    window.addEventListener('hashchange', () => this.route());
+    this.route();
+  }
+
+  private analysis(): Analysis {
+    if (!this.cachedAnalysis || this.cachedAnalysis.n !== this.st.sessions.length) {
+      this.cachedAnalysis = { n: this.st.sessions.length, a: analyze(this.st.sessions) };
+    }
+    return this.cachedAnalysis.a;
+  }
+
+  private show(...nodes: (Node | null)[]): void {
+    this.cleanup?.();
+    this.cleanup = null;
+    this.main.replaceChildren(...nodes.filter((n): n is Node => n !== null));
+    window.scrollTo(0, 0);
+  }
+
+  private route(): void {
+    const hash = location.hash.replace(/^#\/?/, '');
+    const [view, arg] = hash.split('/');
+    for (const a of this.root.querySelectorAll('nav a')) {
+      a.classList.toggle('active', a.getAttribute('href') === `#/${view ?? ''}` && view !== '');
+    }
+    switch (view) {
+      case 'daily': return this.viewDaily();
+      case 'assessment': return this.viewAssessment();
+      case 'lessons': return this.viewLessons();
+      case 'practice': return this.viewPractice();
+      case 'report': return this.viewReport();
+      case 'progress': return this.viewProgress();
+      case 'history': return this.viewHistory();
+      case 'key': return this.viewKey(decodeURIComponent(arg ?? ''));
+      case 'data': return this.viewData();
+      default: return this.viewHome();
+    }
+  }
+
+  private gotoKey = (code: string) => {
+    location.hash = `#/key/${encodeURIComponent(code)}`;
+  };
+
+  // -------------------------------------------------------------- persistence
+
+  private async record(s: SessionRecord): Promise<void> {
+    await saveSession(this.st.db, s);
+    this.st.sessions.push(s);
+  }
+
+  private async markKeys(results: Map<string, boolean | undefined>): Promise<void> {
+    for (const [code, improving] of results) {
+      if (improving === undefined) continue;
+      const ks: KeyState = { code, improving, updatedAt: Date.now() };
+      await setKeyState(this.st.db, ks);
+      this.st.keyStates = [...this.st.keyStates.filter((k) => k.code !== code), ks];
+    }
+  }
+
+  // -------------------------------------------------------------- sequencing
+
+  /**
+   * Runs steps one after another. After each, a result card; Tab/Enter
+   * continues, Esc retries. Tab during a step skips it.
+   */
+  private runSequence(title: string, steps: Step[], onDone: (done: SessionRecord[]) => void): void {
+    const groupId = newUid();
+    const done: SessionRecord[] = [];
+    let i = 0;
+    let screen: TestScreen | null = null;
+    let cardKeys: ((e: KeyboardEvent) => void) | null = null;
+    const host = h('div', { class: 'sequence' });
+    const header = h('div', { class: 'seq-header' });
+    this.show(header, host);
+    const clear = () => {
+      screen?.destroy();
+      screen = null;
+      if (cardKeys) document.removeEventListener('keydown', cardKeys);
+      cardKeys = null;
+    };
+    this.cleanup = clear;
+
+    const runStep = () => {
+      clear();
+      this.cleanup = clear;
+      if (i >= steps.length) {
+        this.cleanup = null;
+        onDone(done);
+        return;
+      }
+      const step = steps[i] as Step;
+      header.replaceChildren(h('h1', {}, title), h('div', { class: 'muted' }, `Step ${i + 1} of ${steps.length}`, step.timeLimitMs ? ` · ${step.timeLimitMs / 1000}s limit` : ''));
+      screen = new TestScreen(
+        { ...step, groupId },
+        {
+          onComplete: (s) => void complete(step, s),
+          onNext: () => {
+            i++;
+            runStep();
+          },
+          heat: () => heatMap(this.analysis()),
+        },
+      );
+      host.replaceChildren(screen.el);
+    };
+
+    const complete = async (step: Step, s: SessionRecord) => {
+      await this.record(s);
+      done.push(s);
+      let miniNote: Node | null = null;
+      if (step.kind === 'mini' && step.targetKeys) {
+        const res = evaluateMini(s, step.targetKeys, this.analysis().overallMedian);
+        await this.markKeys(res);
+        miniNote = h(
+          'ul',
+          {},
+          [...res].map(([code, ok]) =>
+            h('li', {}, `${showChar(keyLabel(code))}: `, ok === undefined ? 'too few samples' : ok ? h('b', { class: 'good' }, 'improving ✓ (share in later lessons drops)') : h('b', { class: 'bad' }, 'not yet (needs ≥96% accuracy at median speed)')),
+          ),
+        );
+      }
+      clear();
+      this.cleanup = clear;
+      const next = () => {
+        i++;
+        runStep();
+      };
+      const retry = () => runStep();
+      host.replaceChildren(
+        h(
+          'div',
+          { class: 'card result' },
+          h('h2', {}, step.label),
+          h('div', { class: 'big' }, `${Math.round(s.wpm)} wpm · ${pct(s.accuracy)} accuracy`),
+          h('div', { class: 'muted' }, `raw ${Math.round(s.rawWpm)} wpm · ${s.backspaces} backspaces · ${(s.durationMs / 1000).toFixed(1)}s`),
+          miniNote,
+          h('div', { class: 'row' }, h('button', { class: 'primary', onclick: next }, i + 1 < steps.length ? 'Next (Enter / Tab)' : 'Finish (Enter)'), h('button', { onclick: retry }, 'Retry (Esc)')),
+        ),
+      );
+      cardKeys = (e: KeyboardEvent) => {
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          next();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          retry();
+        }
+      };
+      document.addEventListener('keydown', cardKeys);
+    };
+
+    runStep();
+  }
+
+  // -------------------------------------------------------------- views
+
+  private viewHome(): void {
+    const a = this.analysis();
+    const weak = weakestKeys(a, 3);
+    const tests = this.st.sessions.filter((s) => s.kind === 'test' || s.kind === 'assessment');
+    const last = tests[tests.length - 1];
+    this.show(
+      h('h1', {}, 'SinType'),
+      h('p', { class: 'muted' }, 'Personal typing coach. Finds weak keys and fingers, then drills them.'),
+      h(
+        'div',
+        { class: 'cards' },
+        h('a', { class: 'card link', href: '#/daily' }, h('h2', {}, 'Daily session'), h('p', {}, 'Warm-up, 3 adaptive lessons, 60 s test. ~12 min.')),
+        h('a', { class: 'card link', href: '#/assessment' }, h('h2', {}, 'Assessment'), h('p', {}, '10 × ~60 s tests covering every key 25+ times.')),
+        h('a', { class: 'card link', href: '#/lessons' }, h('h2', {}, 'Lessons'), h('p', {}, 'Pick one adaptive drill.')),
+        h('a', { class: 'card link', href: '#/practice' }, h('h2', {}, 'Quick test'), h('p', {}, '60 s general test.')),
+      ),
+      h(
+        'div',
+        { class: 'card' },
+        h('h2', {}, 'Status'),
+        h('p', {}, `${this.st.sessions.length} sessions recorded.`, last ? ` Last test: ${Math.round(last.wpm)} wpm, ${pct(last.accuracy)}.` : ''),
+        weak.length
+          ? h('p', {}, 'Weakest keys: ', ...weak.map((k) => h('a', { class: 'keychip', href: `#/key/${k.id}`, style: k.finger ? `border-color:${FINGER_COLOR[k.finger]}` : '' }, `${showChar(k.label)} · ${k.finger ? FINGER_LABEL[k.finger] : ''}`)))
+          : h('p', { class: 'muted' }, 'No weak keys scored yet. Start with the Assessment.'),
+      ),
+    );
+  }
+
+  private viewPractice(): void {
+    const run = () =>
+      this.runSequence('Quick test', [
+        { kind: 'test', label: 'General test (60 s)', text: generalTest(createRng(), 600, this.st.numbers), timeLimitMs: 60_000, stopOnError: false },
+      ], () => run());
+    run();
+  }
+
+  private viewAssessment(): void {
+    const numbers = h('input', { type: 'checkbox' }) as HTMLInputElement;
+    numbers.checked = this.st.numbers;
+    numbers.addEventListener('change', () => {
+      this.st.numbers = numbers.checked;
+      void setSetting(this.st.db, 'numbers', numbers.checked);
+    });
+    const start = () => {
+      const texts = assessmentTexts(createRng(), this.st.numbers);
+      const steps: Step[] = texts.map((text, i) => ({ kind: 'assessment', label: `Assessment ${i + 1}/10`, text, stopOnError: false }));
+      this.runSequence('Assessment', steps, (done) => {
+        const a = analyze(done);
+        this.show(
+          h('h1', {}, 'Assessment report'),
+          h('p', {}, h('a', { href: '#/report' }, 'Open the full report (all history) →')),
+          fullReport(a, this.gotoKey),
+        );
+      });
+    };
+    this.show(
+      h('h1', {}, 'Assessment'),
+      h('p', {}, '10 tests of about 60 seconds each. Real English words and pangram sentences, with capitals and , . ; \' / - punctuation. Every key appears at least 25 times across the set.'),
+      h('p', { class: 'muted' }, 'Type naturally; do not fix mistakes unless you would normally. Tab skips a test, Esc restarts it.'),
+      h('label', {}, numbers, ' Include numbers'),
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: start }, 'Start assessment')),
+    );
+  }
+
+  private needData(): boolean {
+    if (weakestKeys(this.analysis(), 1).length > 0) return false;
+    this.show(
+      h('h1', {}, 'Not enough data yet'),
+      h('p', {}, 'Adaptive lessons need keys with 20+ samples. Run the assessment first.'),
+      h('a', { class: 'button primary', href: '#/assessment' }, 'Go to assessment'),
+    );
+    return true;
+  }
+
+  private viewDaily(): void {
+    if (this.needData()) return;
+    const start = () => {
+      const steps = dailySession(createRng(), this.analysis(), this.st.keyStates, this.st.numbers);
+      this.runSequence('Daily session', steps, (done) => this.sessionSummary('Daily session complete', done));
+    };
+    const weak = topWeak(effectiveWeakness(this.analysis(), this.st.keyStates), 3);
+    this.show(
+      h('h1', {}, 'Daily session'),
+      h('p', {}, '2 min warm-up → isolation, bigram and sentence lessons (each with a mini test) → 60 s general test. About 12 minutes.'),
+      h('p', {}, 'Today\'s target keys: ', weak.map((c) => showChar(keyLabel(c))).join('  ')),
+      h('button', { class: 'primary', onclick: start }, 'Start daily session'),
+    );
+  }
+
+  private sessionSummary(title: string, done: SessionRecord[]): void {
+    this.show(
+      h('h1', {}, title),
+      h(
+        'table',
+        { class: 'grid' },
+        h('thead', {}, h('tr', {}, ['Step', 'WPM', 'Accuracy'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, done.map((s) => h('tr', {}, h('td', {}, s.label), h('td', {}, String(Math.round(s.wpm))), h('td', {}, pct(s.accuracy))))),
+      ),
+      h('p', {}, h('a', { href: '#/report' }, 'See the updated report →'), '  ', h('a', { href: '#/progress' }, 'Progress →')),
+    );
+  }
+
+  private viewLessons(): void {
+    if (this.needData()) return;
+    const types: [LessonType, string, string][] = [
+      ['isolation', 'Isolation drill', 'Your weakest key with its home-row neighbours, 30 s, stop on error.'],
+      ['bigram', 'Bigram drill', 'Weakest bigrams repeated inside short real words.'],
+      ['word', 'Word drill', '~60% words with weak keys, 40% normal words.'],
+      ['sentence', 'Sentence test', 'Weighted words with capitals and pinky punctuation.'],
+    ];
+    const run = (t: LessonType, name: string) => {
+      const steps = buildLesson(t, createRng(), this.analysis(), this.st.keyStates);
+      if (!steps) return this.needData();
+      this.runSequence(name, steps, (done) => this.sessionSummary(`${name} complete`, done));
+    };
+    this.show(
+      h('h1', {}, 'Lessons'),
+      h('p', { class: 'muted' }, 'Each lesson ends with a mini test on the same keys. ≥96% accuracy at your median speed marks a key "improving".'),
+      h('div', { class: 'cards' }, types.map(([t, name, desc]) => h('button', { class: 'card link', onclick: () => run(t, name) }, h('h2', {}, name), h('p', {}, desc)))),
+    );
+  }
+
+  private viewReport(): void {
+    this.show(h('h1', {}, 'Report'), fullReport(this.analysis(), this.gotoKey));
+  }
+
+  private viewProgress(): void {
+    const ss = this.st.sessions;
+    const scoreable = ss.filter((s) => ['test', 'assessment', 'warmup', 'sentence', 'word'].includes(s.kind));
+    const top = weakestKeys(this.analysis(), 8).map((k) => k.id);
+    const timeline = weaknessTimeline(ss, top);
+    this.show(
+      h('h1', {}, 'Progress'),
+      lineChart([{ label: 'WPM', color: '#5c9ee6', points: scoreable.map((s) => ({ x: s.startedAt, y: s.wpm })) }], { title: 'WPM (tests, warm-ups, word and sentence drills)', yMin: 0 }),
+      lineChart([{ label: 'Accuracy', color: '#7fc06b', points: scoreable.map((s) => ({ x: s.startedAt, y: s.accuracy * 100 })) }], { title: 'Accuracy %', yMax: 100, yFormat: (v) => `${v.toFixed(0)}%` }),
+      lineChart(
+        top.map((code, i) => ({ label: showChar(keyLabel(code)), color: SERIES_COLORS[i % SERIES_COLORS.length] as string, points: timeline.map((p) => ({ x: p.t, y: p.values[code] ?? null })) })),
+        { title: 'Weakness of current top-8 weak keys (lower is better)', yMin: 0, yMax: 1, yFormat: (v) => v.toFixed(2) },
+      ),
+    );
+  }
+
+  private viewHistory(): void {
+    const rows = [...this.st.sessions].reverse();
+    this.show(
+      h('h1', {}, 'History'),
+      rows.length === 0
+        ? h('p', { class: 'muted' }, 'No sessions yet.')
+        : h(
+            'table',
+            { class: 'grid' },
+            h('thead', {}, h('tr', {}, ['Date', 'Kind', 'Label', 'WPM', 'Raw', 'Accuracy', 'Chars', 'Time'].map((t) => h('th', {}, t)))),
+            h(
+              'tbody',
+              {},
+              rows.map((s) =>
+                h('tr', {}, h('td', {}, new Date(s.startedAt).toLocaleString()), h('td', {}, s.kind), h('td', {}, s.label), h('td', {}, String(Math.round(s.wpm))), h('td', {}, String(Math.round(s.rawWpm))), h('td', {}, pct(s.accuracy)), h('td', {}, String(s.typedLength)), h('td', {}, `${(s.durationMs / 1000).toFixed(0)}s`)),
+              ),
+            ),
+          ),
+    );
+  }
+
+  private viewKey(code: string): void {
+    const a = this.analysis();
+    const k = a.keys.find((x) => x.id === code);
+    const finger = fingerForCode(code);
+    const timeline = weaknessTimeline(this.st.sessions, [code]);
+    const perSession = this.st.sessions
+      .map((s) => {
+        const ks = s.keystrokes.filter((x) => x.first && keyForChar(x.expected)?.code === code);
+        const lat = ks.filter((x) => x.correct && x.latency !== null).map((x) => x.latency as number);
+        return { t: s.startedAt, n: ks.length, err: ks.filter((x) => !x.correct).length, med: median(lat) };
+      })
+      .filter((r) => r.n > 0);
+    const state = this.st.keyStates.find((s) => s.code === code);
+    this.show(
+      h('h1', {}, `Key ${showChar(keyLabel(code))}`, finger ? h('span', { class: 'muted', style: `color:${FINGER_COLOR[finger]}` }, ` · ${FINGER_LABEL[finger]}`) : null),
+      k
+        ? h(
+            'div',
+            { class: 'card' },
+            h('p', {}, `Attempts: ${k.attempts} · errors: ${k.errors} · error rate (weighted): ${pct(k.errorRate)} · median latency: ${ms(k.medianLatency)} · slowness: ${fixed(k.slowness)}`),
+            h('p', {}, 'Weakness: ', k.weakness === null ? 'not enough data' : fixed(k.weakness), ' ', confidenceBadge(k.confidence, k.attempts), state ? ` · ${state.improving ? 'improving' : 'not improving yet'}` : ''),
+          )
+        : h('p', { class: 'muted' }, 'No data for this key yet.'),
+      lineChart([{ label: 'weakness', color: '#e06c75', points: timeline.map((p) => ({ x: p.t, y: p.values[code] ?? null })) }], { title: 'Weakness trend', yMin: 0, yMax: 1, yFormat: (v) => v.toFixed(2) }),
+      lineChart(
+        [
+          { label: 'error rate %', color: '#e5a050', points: perSession.map((r) => ({ x: r.t, y: (100 * r.err) / r.n })) },
+        ],
+        { title: 'Error rate per session (%)', yMin: 0, yFormat: (v) => `${v.toFixed(0)}%` },
+      ),
+      h('h2', {}, 'Common confusions'),
+      (() => {
+        const cs = confusionsForKey(a, code).slice(0, 10);
+        return cs.length
+          ? h('ul', {}, cs.map((c) => h('li', {}, `expected ${showChar(c.expected)}, typed ${showChar(c.typed)} × ${c.count}  `, h('span', { class: 'muted' }, confusionNote(c.expected, c.typed)))))
+          : h('p', { class: 'muted' }, 'None recorded.');
+      })(),
+    );
+  }
+
+  private viewData(): void {
+    const status = h('p', { class: 'muted' });
+    const doExport = async () => {
+      const data = await exportAll(this.st.db);
+      const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+      const a = h('a', { href: URL.createObjectURL(blob), download: `sintype-${new Date().toISOString().slice(0, 10)}.json` });
+      a.click();
+      URL.revokeObjectURL(a.href);
+      status.textContent = `Exported ${data.sessions.length} sessions.`;
+    };
+    const file = h('input', { type: 'file', accept: 'application/json,.json' }) as HTMLInputElement;
+    file.addEventListener('change', async () => {
+      const f = file.files?.[0];
+      if (!f) return;
+      try {
+        const parsed = parseExport(await f.text());
+        const added = await importAll(this.st.db, parsed);
+        this.st.sessions = await allSessions(this.st.db);
+        this.st.keyStates = await allKeyStates(this.st.db);
+        status.textContent = `Imported ${added} new sessions (${parsed.sessions.length - added} already present).`;
+      } catch (e) {
+        status.textContent = `Import failed: ${(e as Error).message}`;
+      }
+      file.value = '';
+    });
+    const numbers = h('input', { type: 'checkbox' }) as HTMLInputElement;
+    numbers.checked = this.st.numbers;
+    numbers.addEventListener('change', () => {
+      this.st.numbers = numbers.checked;
+      void setSetting(this.st.db, 'numbers', numbers.checked);
+    });
+    this.show(
+      h('h1', {}, 'Data'),
+      h('p', {}, 'All data stays in this browser (IndexedDB). Export regularly to back it up; import merges sessions without duplicates.'),
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => void doExport() }, 'Export JSON'), h('label', { class: 'button' }, 'Import JSON', file)),
+      status,
+      h('h2', {}, 'Settings'),
+      h('label', {}, numbers, ' Include numbers in assessment and tests'),
+    );
+  }
+}
