@@ -69,17 +69,20 @@ export class Keyboard {
   /** Shows or hides the animated hands overlay. */
   setHands(on: boolean): void {
     if (on && !this.hands) {
-      this.hands = new Hands(FINGER_COLOR);
-      this.board.after(this.hands.el);
-      this.hands.point(this.lastChar);
+      this.hands = new Hands(this.board, this.keys, FINGER_COLOR);
+      this.board.classList.add('with-hands');
+      this.board.append(this.hands.el);
+      this.hands.point(this.lastChar, false);
     } else if (!on && this.hands) {
+      this.hands.destroy();
       this.hands.el.remove();
       this.hands = null;
+      this.board.classList.remove('with-hands');
     }
   }
 
   destroy(): void {
-    this.hands = null;
+    this.hands?.destroy();
   }
 
   private legend(): HTMLElement {

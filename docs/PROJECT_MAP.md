@@ -12,7 +12,7 @@ src/main.ts              Bootstrap: opens IndexedDB, starts App
 src/data/                Static data: fingerMap.ts (code→finger, Shift rule), layout.ts (ANSI rows, char→key), words.ts
 src/engine/              Pure logic, no DOM: types, capture, metrics, rng, stats, generate, lessons
 src/storage/db.ts        idb wrapper: sessions, keyState, settings; export/import
-src/ui/                  DOM: app (router + views + step sequencing), testScreen, keyboard, hands (illustrated hands panel under the keyboard), report, charts, dom helper, styles.css
+src/ui/                  DOM: app (router + views + step sequencing), testScreen, keyboard, hands (see-through hand outlines over the keyboard), report, charts, dom helper, styles.css
 tests/                   Vitest suites (+ helpers.ts keystroke simulator)
 .github/workflows/       deploy.yml: check + GitHub Pages deploy
 docs/                    This documentation set
@@ -35,7 +35,7 @@ docs/                    This documentation set
 - Weakness is null below 20 samples (keys) / 15 (bigrams).
 
 ## Gotchas
-- `localStorage` holds only the per-viewer `sintype.hands` toggle; all real data is in IndexedDB.
+- `localStorage` holds only the per-viewer `sintype.hands` / `sintype.keyboard` toggles; all real data is in IndexedDB.
 - IndexedDB is per origin: localhost and the GitHub Pages site hold separate histories.
 - `vite.config.ts` uses `base: './'` so the build works under `/<repo>/`.
 - In non-stop mode a wrong final character ends the test (cursor reaches end).

@@ -2,6 +2,14 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] - 2026-11-29
+
+### Changed
+- Hands are now see-through outlines drawn over the keyboard (typing-tutor style): fingertips rest on the home row, thumbs on Space, wrists fade out below. Translucent fill keeps key letters readable. The active finger is tinted in its finger colour and glides onto the target key; for capitals the opposite pinky reaches the near end of Shift.
+
+### Added
+- "Hands: On/Off" and "Keyboard: On/Off" toggle buttons on the test screen (remembered per browser).
+
 ## [0.7.0] - 2026-11-29
 
 ### Changed

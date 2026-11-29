@@ -34,6 +34,10 @@ export class TestScreen {
   static handsOn: boolean = (() => {
     try { return localStorage.getItem('sintype.hands') !== '0'; } catch { return true; }
   })();
+  /** Keyboard + hands visibility preference (default on). */
+  static keyboardOn: boolean = (() => {
+    try { return localStorage.getItem('sintype.keyboard') !== '0'; } catch { return true; }
+  })();
   readonly el: HTMLElement;
   private cap!: Capture;
   private readonly textEl = h('div', { class: 'text' });
@@ -59,13 +63,31 @@ export class TestScreen {
     this.hooks = hooks;
     this.stopOnError = cfg.stopOnError;
     this.kb = new Keyboard(undefined, { hands: TestScreen.handsOn });
-    const hands = h('input', { type: 'checkbox', id: 'hands' }) as HTMLInputElement;
-    hands.checked = TestScreen.handsOn;
-    hands.addEventListener('change', () => {
-      TestScreen.handsOn = hands.checked;
-      try { localStorage.setItem('sintype.hands', hands.checked ? '1' : '0'); } catch { /* storage unavailable */ }
-      this.kb.setHands(hands.checked);
-      hands.blur();
+    const save = (k: string, v: boolean) => {
+      try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* storage unavailable */ }
+    };
+    const handsBtn = h('button', { class: 'toggle', type: 'button' });
+    const kbBtn = h('button', { class: 'toggle', type: 'button' });
+    const paintToggles = () => {
+      handsBtn.textContent = `✋ Hands: ${TestScreen.handsOn ? 'On' : 'Off'}`;
+      handsBtn.classList.toggle('on', TestScreen.handsOn);
+      handsBtn.disabled = !TestScreen.keyboardOn;
+      kbBtn.textContent = `⌨ Keyboard: ${TestScreen.keyboardOn ? 'On' : 'Off'}`;
+      kbBtn.classList.toggle('on', TestScreen.keyboardOn);
+      this.kb.el.style.display = TestScreen.keyboardOn ? '' : 'none';
+    };
+    handsBtn.addEventListener('click', () => {
+      TestScreen.handsOn = !TestScreen.handsOn;
+      save('sintype.hands', TestScreen.handsOn);
+      this.kb.setHands(TestScreen.handsOn);
+      paintToggles();
+      handsBtn.blur();
+    });
+    kbBtn.addEventListener('click', () => {
+      TestScreen.keyboardOn = !TestScreen.keyboardOn;
+      save('sintype.keyboard', TestScreen.keyboardOn);
+      paintToggles();
+      kbBtn.blur();
     });
     const soe = h('input', { type: 'checkbox', id: 'soe' }) as HTMLInputElement;
     soe.checked = this.stopOnError;
@@ -98,12 +120,14 @@ export class TestScreen {
         'div',
         { class: 'test-controls' },
         h('label', {}, soe, ' Stop on error'),
-        h('label', {}, hands, ' Hands'),
+        kbBtn,
+        handsBtn,
         h('label', {}, heat, ' Heatmap'),
         h('span', { class: 'hint' }, 'Esc restart · Tab next'),
       ),
       this.kb.el,
     );
+    paintToggles();
     this.reset();
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
