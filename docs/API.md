@@ -8,7 +8,9 @@ No HTTP surface. Contracts of the exported modules:
 `new Capture(text, stopOnError)`; `handle(KeyInput): 'ignored'|'typed'|'error-blocked'|'backspace'|'done'`.
 - Pre: `key` is `KeyboardEvent.key`; only single-char keys and `Backspace` are processed.
 - Post: one `Keystroke` per processed char key; `latency` null for first key or > `PAUSE_MS` (2000).
-- Backspace: counted; moves cursor back only when `stopOnError` is false.
+- Backspace: counted; in non-stop mode clears a blocked final error in place, otherwise moves back one.
+- A wrong keystroke on the final position returns `error-blocked` in both modes.
+- `deleteWord(t)` (Ctrl+Backspace): moves back to the word start in non-stop mode; counted as a backspace.
 - `finish(t)` force-ends (time limit).
 
 ## engine/metrics

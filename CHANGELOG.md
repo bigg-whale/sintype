@@ -2,6 +2,20 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.0] - 2026-11-30
+
+### Fixed
+- Text box never scrolled past the 3rd line: span `offsetTop` is already relative to `.text` (position: relative) but `.text`'s own offset was subtracted. The test kept running on hidden lines while the keyboard still showed the next key. Current line is now kept as the 2nd visible line.
+- A wrong final character ended the test in non-stop mode; it now has to be fixed first (Backspace clears it in place).
+- Enter while a nav link still had focus could navigate away and reset the test; focus is cleared when a test starts.
+- An IndexedDB save failure left the sequence stuck with no result card; the card now shows with a warning.
+
+### Added
+- Result card: large "Enter ↵ Next: <step>" prompt; multi-step sessions auto-continue after 5 s (Space pauses, Esc retries). Quick test button reads "New test".
+- "Start typing" hint until the first key (timer starts on first key).
+- Ctrl+Backspace deletes back to the start of the word (non-stop mode).
+- 2 regression tests (wrong final char, Ctrl+Backspace); 46 total.
+
 ## [0.8.0] - 2026-11-29
 
 ### Changed

@@ -50,6 +50,31 @@ describe('Capture', () => {
     expect(c.keystrokes.filter((k) => k.pos === 1)).toHaveLength(2);
   });
 
+  it('a wrong final character does not end the test (non-stop mode)', () => {
+    const c = new Capture('ab');
+    c.handle(ev('a', 0));
+    expect(c.handle(ev('x', 100))).toBe('error-blocked');
+    expect(c.done).toBe(false);
+    expect(c.marks[1]).toBe(false);
+    c.handle({ key: 'Backspace', code: 'Backspace', t: 150, shift: null, capsLock: false });
+    expect(c.pos).toBe(1);
+    expect(c.marks[1]).toBeUndefined();
+    expect(c.handle(ev('b', 200))).toBe('done');
+    expect(computeMetrics(c.keystrokes, 60000).accuracy).toBe(0.5);
+  });
+
+  it('Ctrl+Backspace deletes back to the start of the word', () => {
+    const c = new Capture('ab cd ef');
+    for (const [i, ch] of [...'ab cd'].entries()) c.handle(ev(ch, i * 100, ch === ' ' ? 'Space' : undefined));
+    expect(c.pos).toBe(5);
+    expect(c.deleteWord(600)).toBe(true);
+    expect(c.pos).toBe(3);
+    expect(c.marks.slice(3, 5)).toEqual([undefined, undefined]);
+    c.deleteWord(700);
+    expect(c.pos).toBe(0);
+    expect(c.backspaces).toBe(2);
+  });
+
   it('records which Shift was used', () => {
     const c = new Capture('P');
     c.handle({ key: 'P', code: 'KeyP', t: 0, shift: 'ShiftLeft', capsLock: false });

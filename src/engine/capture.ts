@@ -60,9 +60,14 @@ export class Capture {
       if (!this.started) return 'ignored';
       this.latency(ev.t);
       this.backspaces++;
-      if (this.pos > 0 && !this.stopOnError) {
-        this.pos--;
-        this.marks[this.pos] = undefined;
+      if (!this.stopOnError) {
+        if (this.marks[this.pos] === false) {
+          // Clear a blocked wrong final character without moving back.
+          this.marks[this.pos] = undefined;
+        } else if (this.pos > 0) {
+          this.pos--;
+          this.marks[this.pos] = undefined;
+        }
       }
       return 'backspace';
     }
@@ -89,7 +94,8 @@ export class Capture {
       capsLock: ev.capsLock,
     });
 
-    if (!ok && this.stopOnError) {
+    // A wrong final character never ends the test: it must be fixed first.
+    if (!ok && (this.stopOnError || pos === this.text.length - 1)) {
       this.marks[pos] = false;
       return 'error-blocked';
     }
@@ -100,6 +106,23 @@ export class Capture {
       return 'done';
     }
     return 'typed';
+  }
+
+  /** Ctrl+Backspace: move back to the start of the current word (non-stop mode only). */
+  deleteWord(t: number): boolean {
+    if (!this.started || this.done) return false;
+    this.latency(t);
+    this.backspaces++;
+    if (this.stopOnError) return true;
+    while (this.pos > 0 && this.text[this.pos - 1] === ' ') {
+      this.pos--;
+      this.marks[this.pos] = undefined;
+    }
+    while (this.pos > 0 && this.text[this.pos - 1] !== ' ') {
+      this.pos--;
+      this.marks[this.pos] = undefined;
+    }
+    return true;
   }
 
   /** Force-finish (time limit). */

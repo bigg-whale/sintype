@@ -44,6 +44,8 @@ export class TestScreen {
   private readonly wpmEl = h('span', { class: 'live-num' }, '0');
   private readonly accEl = h('span', { class: 'live-num' }, '100%');
   private readonly timeEl = h('span', { class: 'live-num' }, '');
+  private readonly startHint = h('div', { class: 'start-hint' }, 'Start typing. The timer starts with your first key.');
+  private lastScroll = -1;
   private readonly kb: Keyboard;
   private spans: HTMLSpanElement[] = [];
   private readonly held: string[] = [];
@@ -115,6 +117,7 @@ export class TestScreen {
           this.wpmEl, h('small', {}, ' wpm '), this.accEl, h('small', {}, ' acc '), this.timeEl,
         ),
       ),
+      this.startHint,
       this.textEl,
       h(
         'div',
@@ -128,6 +131,8 @@ export class TestScreen {
       this.kb.el,
     );
     paintToggles();
+    // A focused link/button would react to Enter/Space while typing.
+    (document.activeElement as HTMLElement | null)?.blur?.();
     this.reset();
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
@@ -148,6 +153,8 @@ export class TestScreen {
     this.finished = false;
     this.cap = new Capture(this.cfg.text, this.stopOnError);
     this.textEl.replaceChildren();
+    this.textEl.scrollTop = 0;
+    this.lastScroll = -1;
     this.spans = [...this.cfg.text].map((c) => {
       const s = h('span', { class: 'ch' }, c);
       this.textEl.append(s);
@@ -172,6 +179,11 @@ export class TestScreen {
   private keydown(e: KeyboardEvent): void {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       if (!this.held.includes(e.code)) this.held.push(e.code);
+      return;
+    }
+    if (e.ctrlKey && e.key === 'Backspace' && !this.finished) {
+      e.preventDefault();
+      if (this.cap.deleteWord(performance.now())) this.render();
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -233,12 +245,18 @@ export class TestScreen {
       if (i === pos) cls += ' cur';
       if (s.className !== cls) s.className = cls;
     }
-    const cur = this.spans[pos];
+    // Keep the current line as the 2nd visible line (the box shows 3 lines).
+    // Spans are positioned relative to .text (position: relative), so offsetTop is box-relative.
+    const cur = this.spans[Math.min(pos, this.spans.length - 1)];
     if (cur) {
-      const box = this.textEl;
-      const top = cur.offsetTop - box.offsetTop;
-      if (top > box.scrollTop + box.clientHeight - 40 || top < box.scrollTop) box.scrollTop = Math.max(0, top - 40);
+      const lineH = parseFloat(getComputedStyle(this.textEl).lineHeight) || cur.offsetHeight;
+      const target = Math.max(0, cur.offsetTop - lineH);
+      if (target !== this.lastScroll) {
+        this.lastScroll = target;
+        this.textEl.scrollTop = target;
+      }
     }
+    this.startHint.style.visibility = this.cap.started ? 'hidden' : 'visible';
     this.kb.highlight(this.cfg.text[pos]);
   }
 

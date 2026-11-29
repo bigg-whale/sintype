@@ -38,7 +38,8 @@ docs/                    This documentation set
 - `localStorage` holds only the per-viewer `sintype.hands` / `sintype.keyboard` toggles; all real data is in IndexedDB.
 - IndexedDB is per origin: localhost and the GitHub Pages site hold separate histories.
 - `vite.config.ts` uses `base: './'` so the build works under `/<repo>/`.
-- In non-stop mode a wrong final character ends the test (cursor reaches end).
+- A wrong final character never ends a test (must be fixed), in both modes.
+- `.text` is `position: relative`: span `offsetTop` is box-relative; scrolling relies on this.
 
 ## Glossary
 - **First attempt**: the first keystroke aimed at a text position.

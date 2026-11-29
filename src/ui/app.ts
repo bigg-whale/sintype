@@ -136,12 +136,18 @@ export class App {
    * Runs steps one after another. After each, a result card; Tab/Enter
    * continues, Esc retries. Tab during a step skips it.
    */
-  private runSequence(title: string, steps: Step[], onDone: (done: SessionRecord[]) => void): void {
+  private runSequence(
+    title: string,
+    steps: Step[],
+    onDone: (done: SessionRecord[]) => void,
+    opts: { lastLabel?: string } = {},
+  ): void {
     const groupId = newUid();
     const done: SessionRecord[] = [];
     let i = 0;
     let screen: TestScreen | null = null;
     let cardKeys: ((e: KeyboardEvent) => void) | null = null;
+    let countdown: number | undefined;
     const host = h('div', { class: 'sequence' });
     const header = h('div', { class: 'seq-header' });
     this.show(header, host);
@@ -150,6 +156,8 @@ export class App {
       screen = null;
       if (cardKeys) document.removeEventListener('keydown', cardKeys);
       cardKeys = null;
+      window.clearInterval(countdown);
+      countdown = undefined;
     };
     this.cleanup = clear;
 
@@ -178,12 +186,17 @@ export class App {
     };
 
     const complete = async (step: Step, s: SessionRecord) => {
-      await this.record(s);
+      let saveError: string | null = null;
+      try {
+        await this.record(s);
+      } catch (e) {
+        saveError = `Could not save this result: ${String(e)}`;
+      }
       done.push(s);
       let miniNote: Node | null = null;
       if (step.kind === 'mini' && step.targetKeys) {
         const res = evaluateMini(s, step.targetKeys, this.analysis().overallMedian);
-        await this.markKeys(res);
+        await this.markKeys(res).catch(() => undefined);
         miniNote = h(
           'ul',
           {},
@@ -199,15 +212,36 @@ export class App {
         runStep();
       };
       const retry = () => runStep();
+      const hasNext = i + 1 < steps.length;
+      const nextLabel = hasNext ? `Next: ${(steps[i + 1] as Step).label}` : (opts.lastLabel ?? 'Finish');
+      const AUTO_S = 5;
+      let left = AUTO_S;
+      const auto = h('div', { class: 'muted auto' });
+      const stay = () => {
+        window.clearInterval(countdown);
+        countdown = undefined;
+        auto.textContent = 'Auto-continue paused.';
+      };
+      if (hasNext) {
+        auto.textContent = `Continuing in ${left}s… (Space to stay here)`;
+        countdown = window.setInterval(() => {
+          left--;
+          if (left <= 0) next();
+          else auto.textContent = `Continuing in ${left}s… (Space to stay here)`;
+        }, 1000);
+      }
       host.replaceChildren(
         h(
           'div',
           { class: 'card result' },
-          h('h2', {}, step.label),
+          h('div', { class: 'muted' }, step.label),
           h('div', { class: 'big' }, `${Math.round(s.wpm)} wpm · ${pct(s.accuracy)} accuracy`),
           h('div', { class: 'muted' }, `raw ${Math.round(s.rawWpm)} wpm · ${s.backspaces} backspaces · ${(s.durationMs / 1000).toFixed(1)}s`),
+          saveError ? h('p', { class: 'bad' }, saveError) : null,
           miniNote,
-          h('div', { class: 'row' }, h('button', { class: 'primary', onclick: next }, i + 1 < steps.length ? 'Next (Enter / Tab)' : 'Finish (Enter)'), h('button', { onclick: retry }, 'Retry (Esc)')),
+          h('div', { class: 'press-enter' }, h('kbd', {}, 'Enter ↵'), ` ${nextLabel}`),
+          hasNext ? auto : null,
+          h('div', { class: 'row' }, h('button', { class: 'primary', onclick: next }, `${nextLabel} (Enter)`), h('button', { onclick: retry }, 'Retry (Esc)')),
         ),
       );
       cardKeys = (e: KeyboardEvent) => {
@@ -217,6 +251,9 @@ export class App {
         } else if (e.key === 'Escape') {
           e.preventDefault();
           retry();
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          stay();
         }
       };
       document.addEventListener('keydown', cardKeys);
@@ -259,7 +296,7 @@ export class App {
     const run = () =>
       this.runSequence('Quick test', [
         { kind: 'test', label: 'General test (60 s)', text: generalTest(createRng(), 600, this.st.numbers), timeLimitMs: 60_000, stopOnError: false },
-      ], () => run());
+      ], () => run(), { lastLabel: 'New test' });
     run();
   }
 
