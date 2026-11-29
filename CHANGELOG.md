@@ -2,6 +2,20 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.10.0] - 2026-11-30
+
+### Added
+- Home page "Your weak keys" card (key, finger, weakness, improving marker) with a "Practice my weak keys" button (word drill + real-sentence drill + mini test); first-run card points to the Assessment.
+- Lessons page shows the keys being targeted.
+- Real sentences: 9,732 from 20 public-domain books, used in Quick test, the daily general test, sentence drills (weighted by weak-key density) and one per assessment test. Lazy-loaded chunk.
+- Word list grown from ~1,400 to ~10,600 (SCOWL 10+20).
+- Free cloud backup to a private GitHub Gist (auto after each session, restore/merge on start-up and on demand); nav indicator; `navigator.storage.persist()` request; storage usage shown on Data page.
+- `scripts/build-corpus.mjs`, `src/storage/codec.ts` (compact gzip+base64 session encoding), `src/storage/gist.ts`; ADRs 0004, 0005.
+- Tests: corpus validity, weighted sentence picking, codec round-trip, focus-key filtering (59 total).
+
+### Fixed
+- Drills were diluted by barely-weak keys (every scored key added weight, so common letters like "e" drowned out the real weak keys). Drills now focus on keys at least 40% as weak as the weakest (max 5).
+
 ## [0.9.0] - 2026-11-30
 
 ### Fixed

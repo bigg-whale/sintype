@@ -116,3 +116,11 @@ table.grid { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
 .press-enter { margin: 18px 0 6px; font-size: 1.1rem; }
 .press-enter kbd { background: var(--accent); color: #1f2023; border-radius: 4px; padding: 3px 9px; font-family: var(--mono); font-weight: bold; }
 .result .auto { margin-bottom: 4px; }
+
+/* home weak-key card, nav backup indicator, token input */
+.card.hero { border-color: var(--accent); margin: 16px 0; }
+.card.hero .keychip b { color: var(--accent); font-size: 1.1rem; }
+.nav .sync { margin-left: auto; font-size: 0.8rem; color: var(--good); }
+.nav .sync.bad { color: var(--err); }
+input.token { font: inherit; background: var(--bg); color: var(--fg); border: 1px solid #3a3d42; border-radius: 6px; padding: 8px 10px; min-width: 260px; flex: 1; }
+ol li { margin: 4px 0; }

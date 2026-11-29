@@ -1,8 +1,9 @@
 /**
- * Common English words (lowercase, letters only), hand-compiled from general
- * frequency knowledge; public-domain-style vocabulary, no third-party list copied.
- * Size is ~1,400 words, smaller than the ~5k in SPEC §6 (deviation recorded in docs/PLAN.md).
+ * Common English words (lowercase, letters only): a hand-compiled core list
+ * (most frequent words first, used for warm-ups) merged with SCOWL levels 10+20
+ * (~10.6k words, src/data/words-common.json; licence in src/data/CORPUS_LICENSES.md).
  */
+import COMMON_WORDS from './words-common.json';
 const RAW = `
 the of and to in is it you that he was for on are with as his they be at one have this from
 or had by word but what some we can out other were all there when up use your how said an each
@@ -83,6 +84,10 @@ for (const w of RAW.split(/\s+/)) {
   if (/^[a-z]+$/.test(w)) set.add(w);
 }
 
+/** Hand-compiled core words, most frequent first. */
+export const CORE_WORDS: readonly string[] = [...set];
+for (const word of COMMON_WORDS as string[]) set.add(word);
+/** All practice words (core list first, then SCOWL). */
 export const WORDS: readonly string[] = [...set];
 
 /** Words containing an apostrophe (for pinky ' practice). */

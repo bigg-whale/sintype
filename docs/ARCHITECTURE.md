@@ -38,7 +38,11 @@ flowchart LR
 `App.runSequence` runs a list of `Step`s (assessment ×10, lesson = drill + mini test, daily = warm-up + 3 lessons + test). After a mini test, `evaluateMini` updates `keyState`.
 
 ## Trust boundaries
-Single boundary: the JSON import file (untrusted). It is structurally validated in `parseExport` before any write. No network I/O exists.
+1. JSON import file (untrusted): validated in `parseExport`.
+2. Optional cloud backup: HTTPS to api.github.com with the user's token; restored data goes through `codec.unpackSessions` and `importAll` (uid de-duplication). ADR 0004.
+
+## Corpus
+Words (`words.ts` + `words-common.json`) are bundled; real sentences (`sentences.json`) load lazily via `data/sentences.ts`. Generators take the corpus as an optional argument and fall back to generated text until it loads. ADR 0005.
 
 ## NFRs
 - Keystroke path does O(text length) class updates per key; acceptable for ≤1,500-char texts (INFERENCE; not profiled).

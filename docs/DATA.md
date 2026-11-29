@@ -19,6 +19,11 @@ Size: ~120 bytes per keystroke as JSON (INFERENCE); a 12-minute daily session is
 ## Export format
 `{format: 'sintype-export', version: 1, exportedAt, sessions[], keyState[]}`. Import rejects other formats and versions > 1; merges sessions by `uid`.
 
+## Cloud backup (secret GitHub Gist)
+- `sintype-meta.json`: `{format: 'sintype-gist', version: 1, updatedAt, keyState[], months[]}`.
+- `sintype-YYYY-MM.gz.b64`: that UTC month's sessions, `codec.packSessions` = JSON of compact sessions → gzip → base64. Compact keystroke row `[pos, typed|0, latency|-1, shift 0/1/2, caps 0/1, code|0, dt]`; expected, prevChar, first and correct are re-derived from text and row order. Latency and t are rounded to 0.1 ms.
+- Settings key `gist`: `{token, gistId, login, lastBackup?}`.
+
 ## Migrations
 Expand-then-contract: add fields as optional, bump `DB_VERSION`, handle old shape in readers; never drop raw keystrokes. Any version bump needs user approval (PLAN §6).
 

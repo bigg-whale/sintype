@@ -5,7 +5,10 @@
 import { FINGER_LABEL, fingerForCode } from '../data/fingerMap';
 import { keyForChar, keyLabel } from '../data/layout';
 import { assessmentTexts, generalTest } from '../engine/generate';
-import { type LessonType, type Step, buildLesson, dailySession, effectiveWeakness, topWeak } from '../engine/lessons';
+import { type LessonType, type Step, buildLesson, dailySession, effectiveWeakness, focusKeys, topWeak, weakKeyPractice } from '../engine/lessons';
+import { loadSentences } from '../data/sentences';
+import { type GistConfig, backup as gistBackup, connect as gistConnect, gistUrl, restore as gistRestore } from '../storage/gist';
+import { monthKey } from '../storage/codec';
 import { median } from '../engine/metrics';
 import { createRng } from '../engine/rng';
 import { type Analysis, analyze, confusionsForKey, evaluateMini, weaknessTimeline, weakestKeys } from '../engine/stats';
@@ -44,6 +47,12 @@ export class App {
   private st!: State;
   private cleanup: (() => void) | null = null;
   private cachedAnalysis: { n: number; a: Analysis } | null = null;
+  /** Real-sentence corpus, loaded lazily (undefined until loaded). */
+  private sentences: readonly string[] | undefined;
+  private gist: GistConfig | null = null;
+  private readonly syncEl = h('a', { href: '#/data', class: 'sync' });
+  private pendingMonths = new Set<string>();
+  private syncTimer: number | undefined;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -56,6 +65,10 @@ export class App {
       keyStates: await allKeyStates(db),
       numbers: await getSetting(db, 'numbers', false),
     };
+    this.gist = await getSetting<GistConfig | null>(db, 'gist', null);
+    void loadSentences().then((x) => (this.sentences = x)).catch(() => undefined);
+    // Ask the browser not to evict our IndexedDB data under storage pressure.
+    void navigator.storage?.persist?.().catch(() => false);
     const nav = h(
       'nav',
       { class: 'nav' },
@@ -70,10 +83,74 @@ export class App {
         ['#/history', 'History'],
         ['#/data', 'Data'],
       ].map(([href, t]) => h('a', { href: href as string }, t as string)),
+      this.syncEl,
     );
     this.root.replaceChildren(nav, this.main);
     window.addEventListener('hashchange', () => this.route());
     this.route();
+    this.paintSync();
+    if (this.gist) void this.pullFromCloud();
+  }
+
+  // -------------------------------------------------------------- cloud backup
+
+  private paintSync(text?: string, bad = false): void {
+    if (!this.gist) {
+      this.syncEl.textContent = '⚠ not backed up';
+      this.syncEl.className = 'sync bad';
+      this.syncEl.title = 'Data is only in this browser. Click to set up free cloud backup.';
+      return;
+    }
+    this.syncEl.textContent = text ?? (this.gist.lastBackup ? '☁ backed up' : '☁ connected');
+    this.syncEl.className = bad ? 'sync bad' : 'sync';
+    this.syncEl.title = this.gist.lastBackup ? `Last backup ${new Date(this.gist.lastBackup).toLocaleString()}` : 'Cloud backup connected';
+  }
+
+  /** Merges cloud sessions not present locally (other devices / restored browser). */
+  private async pullFromCloud(): Promise<number> {
+    if (!this.gist) return 0;
+    this.paintSync('☁ syncing…');
+    try {
+      const remote = await gistRestore(this.gist);
+      const added = await importAll(this.st.db, { format: 'sintype-export', version: 1, exportedAt: '', sessions: remote.sessions, keyState: remote.keyState });
+      if (added > 0) {
+        this.st.sessions = await allSessions(this.st.db);
+        this.st.keyStates = await allKeyStates(this.st.db);
+      }
+      // Local sessions the cloud lacks (e.g. typed before connecting) are uploaded.
+      const remoteIds = new Set(remote.sessions.map((x) => x.uid));
+      for (const x of this.st.sessions) if (!remoteIds.has(x.uid)) this.pendingMonths.add(monthKey(x.startedAt));
+      if (this.pendingMonths.size) await this.flushBackup();
+      else this.paintSync();
+      return added;
+    } catch (e) {
+      this.paintSync('☁ sync failed', true);
+      throw e;
+    }
+  }
+
+  private scheduleBackup(startedAt: number): void {
+    if (!this.gist) return;
+    this.pendingMonths.add(monthKey(startedAt));
+    window.clearTimeout(this.syncTimer);
+    this.syncTimer = window.setTimeout(() => void this.flushBackup().catch(() => undefined), 2000);
+  }
+
+  private async flushBackup(): Promise<void> {
+    if (!this.gist) return;
+    const months = [...this.pendingMonths];
+    this.pendingMonths.clear();
+    this.paintSync('☁ saving…');
+    try {
+      await gistBackup(this.gist, this.st.sessions, this.st.keyStates, months.length ? months : undefined);
+      this.gist = { ...this.gist, lastBackup: Date.now() };
+      await setSetting(this.st.db, 'gist', this.gist);
+      this.paintSync();
+    } catch (e) {
+      for (const m of months) this.pendingMonths.add(m);
+      this.paintSync('☁ backup failed', true);
+      throw e;
+    }
   }
 
   private analysis(): Analysis {
@@ -119,6 +196,7 @@ export class App {
   private async record(s: SessionRecord): Promise<void> {
     await saveSession(this.st.db, s);
     this.st.sessions.push(s);
+    this.scheduleBackup(s.startedAt);
   }
 
   private async markKeys(results: Map<string, boolean | undefined>): Promise<void> {
@@ -127,6 +205,7 @@ export class App {
       const ks: KeyState = { code, improving, updatedAt: Date.now() };
       await setKeyState(this.st.db, ks);
       this.st.keyStates = [...this.st.keyStates.filter((k) => k.code !== code), ks];
+      this.scheduleBackup(Date.now());
     }
   }
 
@@ -264,30 +343,64 @@ export class App {
 
   // -------------------------------------------------------------- views
 
-  private viewHome(): void {
+  private weakChips(codes: readonly string[]): HTMLElement[] {
     const a = this.analysis();
-    const weak = weakestKeys(a, 3);
+    return codes.map((code) => {
+      const k = a.keys.find((x) => x.id === code);
+      const f = fingerForCode(code);
+      return h('a', { class: 'keychip', href: `#/key/${encodeURIComponent(code)}`, style: f ? `border-color:${FINGER_COLOR[f]}` : '' },
+        h('b', {}, showChar(keyLabel(code))), ` ${f ? FINGER_LABEL[f] : ''}`, k?.weakness != null ? h('span', { class: 'muted' }, ` ${fixed(k.weakness)}`) : null,
+        this.st.keyStates.some((x) => x.code === code && x.improving) ? h('span', { class: 'good' }, ' ↓ improving') : null);
+    });
+  }
+
+  private startWeakPractice = () => {
+    const steps = weakKeyPractice(createRng(), this.analysis(), this.st.keyStates, this.sentences);
+    if (!steps) return this.needData();
+    this.runSequence('Weak-key practice', steps, (done) => this.sessionSummary('Weak-key practice complete', done));
+  };
+
+  private viewHome(): void {
+    const weak = topWeak(focusKeys(effectiveWeakness(this.analysis(), this.st.keyStates)), 5);
     const tests = this.st.sessions.filter((s) => s.kind === 'test' || s.kind === 'assessment');
     const last = tests[tests.length - 1];
+    const weakCard = weak.length
+      ? h(
+          'div',
+          { class: 'card hero' },
+          h('h2', {}, 'Your weak keys'),
+          h('p', {}, ...this.weakChips(weak)),
+          h('p', { class: 'muted' }, 'Worked out from every keystroke you have typed (recent sessions count more). Drills below are built from these keys.'),
+          h('div', { class: 'row' },
+            h('button', { class: 'primary', onclick: this.startWeakPractice }, '▶ Practice my weak keys'),
+            h('a', { class: 'button', href: '#/daily' }, 'Daily session (~12 min)'),
+            h('a', { class: 'button', href: '#/report' }, 'Full report')),
+        )
+      : h(
+          'div',
+          { class: 'card hero' },
+          h('h2', {}, 'Step 1: find your weak keys'),
+          h('p', {}, 'Run the Assessment once (10 short tests, ~12 min). After that, the app knows your weak keys and builds every drill from them.'),
+          h('div', { class: 'row' }, h('a', { class: 'button primary', href: '#/assessment' }, '▶ Start assessment')),
+        );
     this.show(
       h('h1', {}, 'SinType'),
       h('p', { class: 'muted' }, 'Personal typing coach. Finds weak keys and fingers, then drills them.'),
+      weakCard,
       h(
         'div',
         { class: 'cards' },
-        h('a', { class: 'card link', href: '#/daily' }, h('h2', {}, 'Daily session'), h('p', {}, 'Warm-up, 3 adaptive lessons, 60 s test. ~12 min.')),
-        h('a', { class: 'card link', href: '#/assessment' }, h('h2', {}, 'Assessment'), h('p', {}, '10 × ~60 s tests covering every key 25+ times.')),
-        h('a', { class: 'card link', href: '#/lessons' }, h('h2', {}, 'Lessons'), h('p', {}, 'Pick one adaptive drill.')),
-        h('a', { class: 'card link', href: '#/practice' }, h('h2', {}, 'Quick test'), h('p', {}, '60 s general test.')),
+        h('a', { class: 'card link', href: '#/daily' }, h('h2', {}, 'Daily session'), h('p', {}, 'Warm-up, 3 weak-key lessons, 60 s test. ~12 min.')),
+        h('a', { class: 'card link', href: '#/lessons' }, h('h2', {}, 'Lessons'), h('p', {}, 'Pick one drill for your weak keys.')),
+        h('a', { class: 'card link', href: '#/practice' }, h('h2', {}, 'Quick test'), h('p', {}, '60 s of real sentences from classic books.')),
+        h('a', { class: 'card link', href: '#/assessment' }, h('h2', {}, 'Assessment'), h('p', {}, 'Re-test every key (25+ times each).')),
       ),
       h(
         'div',
         { class: 'card' },
         h('h2', {}, 'Status'),
         h('p', {}, `${this.st.sessions.length} sessions recorded.`, last ? ` Last test: ${Math.round(last.wpm)} wpm, ${pct(last.accuracy)}.` : ''),
-        weak.length
-          ? h('p', {}, 'Weakest keys: ', ...weak.map((k) => h('a', { class: 'keychip', href: `#/key/${k.id}`, style: k.finger ? `border-color:${FINGER_COLOR[k.finger]}` : '' }, `${showChar(k.label)} · ${k.finger ? FINGER_LABEL[k.finger] : ''}`)))
-          : h('p', { class: 'muted' }, 'No weak keys scored yet. Start with the Assessment.'),
+        this.gist ? null : h('p', { class: 'bad' }, '⚠ Your history is only stored in this browser. ', h('a', { href: '#/data' }, 'Set up free cloud backup →')),
       ),
     );
   }
@@ -295,7 +408,7 @@ export class App {
   private viewPractice(): void {
     const run = () =>
       this.runSequence('Quick test', [
-        { kind: 'test', label: 'General test (60 s)', text: generalTest(createRng(), 600, this.st.numbers), timeLimitMs: 60_000, stopOnError: false },
+        { kind: 'test', label: 'General test (60 s)', text: generalTest(createRng(), 600, this.st.numbers, this.sentences), timeLimitMs: 60_000, stopOnError: false },
       ], () => run(), { lastLabel: 'New test' });
     run();
   }
@@ -308,7 +421,7 @@ export class App {
       void setSetting(this.st.db, 'numbers', numbers.checked);
     });
     const start = () => {
-      const texts = assessmentTexts(createRng(), this.st.numbers);
+      const texts = assessmentTexts(createRng(), this.st.numbers, this.sentences);
       const steps: Step[] = texts.map((text, i) => ({ kind: 'assessment', label: `Assessment ${i + 1}/10`, text, stopOnError: false }));
       this.runSequence('Assessment', steps, (done) => {
         const a = analyze(done);
@@ -341,10 +454,10 @@ export class App {
   private viewDaily(): void {
     if (this.needData()) return;
     const start = () => {
-      const steps = dailySession(createRng(), this.analysis(), this.st.keyStates, this.st.numbers);
+      const steps = dailySession(createRng(), this.analysis(), this.st.keyStates, this.st.numbers, this.sentences);
       this.runSequence('Daily session', steps, (done) => this.sessionSummary('Daily session complete', done));
     };
-    const weak = topWeak(effectiveWeakness(this.analysis(), this.st.keyStates), 3);
+    const weak = topWeak(focusKeys(effectiveWeakness(this.analysis(), this.st.keyStates)), 3);
     this.show(
       h('h1', {}, 'Daily session'),
       h('p', {}, '2 min warm-up → isolation, bigram and sentence lessons (each with a mini test) → 60 s general test. About 12 minutes.'),
@@ -372,15 +485,17 @@ export class App {
       ['isolation', 'Isolation drill', 'Your weakest key with its home-row neighbours, 30 s, stop on error.'],
       ['bigram', 'Bigram drill', 'Weakest bigrams repeated inside short real words.'],
       ['word', 'Word drill', '~60% words with weak keys, 40% normal words.'],
-      ['sentence', 'Sentence test', 'Weighted words with capitals and pinky punctuation.'],
+      ['sentence', 'Sentence test', 'Real sentences from classic books, picked because they contain your weak keys.'],
     ];
     const run = (t: LessonType, name: string) => {
-      const steps = buildLesson(t, createRng(), this.analysis(), this.st.keyStates);
+      const steps = buildLesson(t, createRng(), this.analysis(), this.st.keyStates, this.sentences);
       if (!steps) return this.needData();
       this.runSequence(name, steps, (done) => this.sessionSummary(`${name} complete`, done));
     };
+    const weak = topWeak(focusKeys(effectiveWeakness(this.analysis(), this.st.keyStates)), 3);
     this.show(
       h('h1', {}, 'Lessons'),
+      h('p', {}, 'Targeting your weakest keys: ', ...this.weakChips(weak)),
       h('p', { class: 'muted' }, 'Each lesson ends with a mini test on the same keys. ≥96% accuracy at your median speed marks a key "improving".'),
       h('div', { class: 'cards' }, types.map(([t, name, desc]) => h('button', { class: 'card link', onclick: () => run(t, name) }, h('h2', {}, name), h('p', {}, desc)))),
     );
@@ -486,6 +601,7 @@ export class App {
         const added = await importAll(this.st.db, parsed);
         this.st.sessions = await allSessions(this.st.db);
         this.st.keyStates = await allKeyStates(this.st.db);
+        for (const x of parsed.sessions) this.scheduleBackup(x.startedAt);
         status.textContent = `Imported ${added} new sessions (${parsed.sessions.length - added} already present).`;
       } catch (e) {
         status.textContent = `Import failed: ${(e as Error).message}`;
@@ -498,10 +614,81 @@ export class App {
       this.st.numbers = numbers.checked;
       void setSetting(this.st.db, 'numbers', numbers.checked);
     });
+
+    const persistEl = h('p', { class: 'muted' }, 'Checking browser storage…');
+    void (async () => {
+      const persisted = (await navigator.storage?.persisted?.()) ?? false;
+      const est = await navigator.storage?.estimate?.();
+      const used = est?.usage !== undefined ? ` · using ${(est.usage / 1e6).toFixed(1)} MB` : '';
+      persistEl.textContent = persisted
+        ? `✓ Browser storage is marked persistent (won't be auto-cleared for space)${used}.`
+        : `Browser storage is not marked persistent; the browser may clear it under storage pressure${used}. Cloud backup protects you either way.`;
+    })();
+
+    const cloud = h('div', { class: 'card' });
+    const cloudStatus = h('p', { class: 'muted' });
+    const renderCloud = () => {
+      if (this.gist) {
+        const g = this.gist;
+        cloud.replaceChildren(
+          h('h2', {}, '☁ Cloud backup: on'),
+          h('p', {}, `Connected to GitHub as ${g.login}. Every session is saved automatically to a private gist. `, h('a', { href: gistUrl(g), target: '_blank', rel: 'noopener' }, 'View backup gist')),
+          h('p', { class: 'muted' }, g.lastBackup ? `Last backup: ${new Date(g.lastBackup).toLocaleString()}` : 'No backup yet.'),
+          h('div', { class: 'row' },
+            h('button', { class: 'primary', onclick: async () => {
+              cloudStatus.textContent = 'Backing up…';
+              try { await gistBackup(g, this.st.sessions, this.st.keyStates); this.gist = { ...g, lastBackup: Date.now() }; await setSetting(this.st.db, 'gist', this.gist); this.paintSync(); cloudStatus.textContent = `Backed up ${this.st.sessions.length} sessions.`; renderCloud(); }
+              catch (e) { cloudStatus.textContent = `Backup failed: ${(e as Error).message}`; }
+            } }, 'Back up now'),
+            h('button', { onclick: async () => {
+              cloudStatus.textContent = 'Restoring…';
+              try { const added = await this.pullFromCloud(); cloudStatus.textContent = `Restored ${added} sessions from the cloud.`; }
+              catch (e) { cloudStatus.textContent = `Restore failed: ${(e as Error).message}`; }
+            } }, 'Restore from cloud'),
+            h('button', { onclick: async () => {
+              if (!confirm('Disconnect cloud backup on this browser? Your gist and local data are kept.')) return;
+              this.gist = null; await setSetting(this.st.db, 'gist', null); this.paintSync(); renderCloud();
+            } }, 'Disconnect')),
+          cloudStatus,
+        );
+        return;
+      }
+      const tokenIn = h('input', { type: 'password', placeholder: 'paste token (ghp_…)', class: 'token', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
+      cloud.replaceChildren(
+        h('h2', {}, '☁ Free cloud backup (GitHub)'),
+        h('p', {}, 'Saves every session to a private gist in your own GitHub account, free. Survives clearing the browser, and restores on any device. Nothing is sent anywhere else.'),
+        h('ol', {},
+          h('li', {}, h('a', { href: 'https://github.com/settings/tokens/new?scopes=gist&description=SinType%20backup', target: '_blank', rel: 'noopener' }, 'Open GitHub: new token'), ' (sign in; the "gist" box is already ticked).'),
+          h('li', {}, 'Set Expiration to "No expiration", click "Generate token", and copy it.'),
+          h('li', {}, 'Paste it here and press Connect. Only use this on your own computer.')),
+        h('div', { class: 'row' }, tokenIn, h('button', { class: 'primary', onclick: async () => {
+          const token = tokenIn.value.trim();
+          if (!token) return;
+          cloudStatus.textContent = 'Connecting…';
+          try {
+            this.gist = await gistConnect(token);
+            await setSetting(this.st.db, 'gist', this.gist);
+            const added = await this.pullFromCloud();
+            if (!this.gist.lastBackup) await this.flushBackup().catch(() => undefined);
+            cloudStatus.textContent = `Connected. ${added ? `Restored ${added} sessions from an earlier backup. ` : ''}Backup is on.`;
+            renderCloud();
+          } catch (e) {
+            this.gist = null;
+            cloudStatus.textContent = `Could not connect: ${(e as Error).message}`;
+          }
+        } }, 'Connect')),
+        cloudStatus,
+      );
+    };
+    renderCloud();
+
     this.show(
       h('h1', {}, 'Data'),
-      h('p', {}, 'All data stays in this browser (IndexedDB). Export regularly to back it up; import merges sessions without duplicates.'),
-      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => void doExport() }, 'Export JSON'), h('label', { class: 'button' }, 'Import JSON', file)),
+      cloud,
+      h('h2', {}, 'This browser'),
+      persistEl,
+      h('p', {}, 'Manual backup file (works offline too). Import merges sessions without duplicates.'),
+      h('div', { class: 'row' }, h('button', { onclick: () => void doExport() }, 'Export JSON'), h('label', { class: 'button' }, 'Import JSON', file)),
       status,
       h('h2', {}, 'Settings'),
       h('label', {}, numbers, ' Include numbers in assessment and tests'),

@@ -12,6 +12,10 @@ src/main.ts              Bootstrap: opens IndexedDB, starts App
 src/data/                Static data: fingerMap.ts (code→finger, Shift rule), layout.ts (ANSI rows, char→key), words.ts
 src/engine/              Pure logic, no DOM: types, capture, metrics, rng, stats, generate, lessons
 src/storage/db.ts        idb wrapper: sessions, keyState, settings; export/import
+src/storage/codec.ts     compact gzip+base64 session encoding (cloud backup)
+src/storage/gist.ts      GitHub Gist backup client (only network code)
+src/data/sentences.*     9.7k public-domain sentences (lazy chunk); words-common.json = SCOWL 10+20
+scripts/build-corpus.mjs offline corpus builder (needs downloaded sources)
 src/ui/                  DOM: app (router + views + step sequencing), testScreen, keyboard, hands (see-through hand outlines over the keyboard), report, charts, dom helper, styles.css
 tests/                   Vitest suites (+ helpers.ts keystroke simulator)
 .github/workflows/       deploy.yml: check + GitHub Pages deploy
@@ -35,6 +39,8 @@ docs/                    This documentation set
 - Weakness is null below 20 samples (keys) / 15 (bigrams).
 
 ## Gotchas
+- Drills use `focusKeys()`: only keys ≥40% as weak as the weakest; do not weight by all scored keys.
+- Some source files may have CRLF endings from git autocrlf; patch scripts should normalise.
 - `localStorage` holds only the per-viewer `sintype.hands` / `sintype.keyboard` toggles; all real data is in IndexedDB.
 - IndexedDB is per origin: localhost and the GitHub Pages site hold separate histories.
 - `vite.config.ts` uses `base: './'` so the build works under `/<repo>/`.

@@ -4,7 +4,7 @@
  */
 import { type Finger, fingerForCode } from '../data/fingerMap';
 import { baseCharOf, keyForChar } from '../data/layout';
-import { CONTRACTIONS, HYPHENATED, PANGRAMS, PROPER, SLASHED, WORDS } from '../data/words';
+import { CONTRACTIONS, CORE_WORDS, HYPHENATED, PANGRAMS, PROPER, SLASHED, WORDS } from '../data/words';
 import { type Rng, pick, pickWeighted, shuffle } from './rng';
 
 export const ASSESSMENT_TESTS = 10;
@@ -106,7 +106,7 @@ export function makeSentence(rng: Rng, nextWord: () => string, o: SentenceOption
  * toward under-covered keys, then topped up so every key in
  * assessmentKeys(numbers) appears >= 25 times and there are >= 25 capitals.
  */
-export function assessmentTexts(rng: Rng, numbers = false): string[] {
+export function assessmentTexts(rng: Rng, numbers = false, sentences?: readonly string[]): string[] {
   const targets = assessmentKeys(numbers);
   const counts = new Map<string, number>(targets.map((c) => [c, 0]));
   const totalNeeded = ASSESSMENT_MIN_PER_KEY * 1.6;
@@ -144,8 +144,9 @@ export function assessmentTexts(rng: Rng, numbers = false): string[] {
   const texts: string[] = [];
   for (let t = 0; t < ASSESSMENT_TESTS; t++) {
     const parts = [pangrams[t % pangrams.length] as string];
-    count(parts[0] as string);
-    let len = (parts[0] as string).length;
+    if (sentences && sentences.length) parts.push(pick(rng, sentences));
+    for (const x of parts) count(x + ' ');
+    let len = parts.join(' ').length;
     while (len < ASSESSMENT_TEST_CHARS) {
       const s = makeSentence(rng, nextWord, opts);
       parts.push(s);
@@ -282,8 +283,45 @@ export function wordDrill(rng: Rng, weak: ReadonlyMap<string, number>, words = 4
   return Array.from({ length: words }, next).join(' ');
 }
 
-/** Sentences with weighted words plus capitals and pinky punctuation. */
-export function sentenceTest(rng: Rng, weak: ReadonlyMap<string, number>, sentences = 4): string {
+/** Weak-key density of a sentence (sum of key weakness per character). */
+export function sentenceWeakness(sentence: string, weak: ReadonlyMap<string, number>): number {
+  return sentence.length ? wordWeakness(sentence, weak) / sentence.length : 0;
+}
+
+/**
+ * Picks real sentences: with probability `weakShare` weighted by weak-key
+ * density (squared, to favour sentences dense in weak keys), otherwise uniform.
+ * Stops when `count` sentences or `minChars` characters are reached.
+ */
+export function pickSentences(
+  rng: Rng,
+  corpus: readonly string[],
+  weak: ReadonlyMap<string, number>,
+  opts: { count?: number; minChars?: number; weakShare?: number },
+): string[] {
+  const weakShare = weak.size ? (opts.weakShare ?? 0.6) : 0;
+  const weights = weakShare > 0 ? corpus.map((x) => sentenceWeakness(x, weak) ** 2) : [];
+  const hasWeight = weights.some((x) => x > 0);
+  const out: string[] = [];
+  let len = 0;
+  let tries = 0;
+  while ((opts.count === undefined || out.length < opts.count) && (opts.minChars === undefined || len < opts.minChars)) {
+    if (++tries > 20 * corpus.length + 100) break; // corpus smaller than requested
+    const x = hasWeight && rng() < weakShare ? pickWeighted(rng, corpus, weights) : pick(rng, corpus);
+    if (out.includes(x)) continue;
+    out.push(x);
+    len += x.length + 1;
+    if (opts.count === undefined && opts.minChars === undefined) break;
+  }
+  return out;
+}
+
+/**
+ * Sentence test. With a real-sentence corpus: 4 real sentences, ~60% chosen for
+ * weak-key density. Without one: generated sentences with capitals and pinky punctuation.
+ */
+export function sentenceTest(rng: Rng, weak: ReadonlyMap<string, number>, sentences = 4, corpus?: readonly string[]): string {
+  if (corpus && corpus.length) return pickSentences(rng, corpus, weak, { count: sentences }).join(' ');
   const next = weightedWordPicker(rng, weak);
   const opts: SentenceOptions = {
     ...DEFAULT_SENTENCE,
@@ -305,7 +343,7 @@ export function miniTest(rng: Rng, targetKeys: readonly string[], words = 16): s
   return Array.from({ length: words }, next).join(' ');
 }
 
-const COMMON = WORDS.slice(0, 300);
+const COMMON = CORE_WORDS.slice(0, 300);
 
 export function warmupText(rng: Rng, chars = 1400): string {
   const out: string[] = [];
@@ -318,7 +356,8 @@ export function warmupText(rng: Rng, chars = 1400): string {
   return out.join(' ');
 }
 
-export function generalTest(rng: Rng, chars = 520, numbers = false): string {
+export function generalTest(rng: Rng, chars = 520, numbers = false, corpus?: readonly string[]): string {
+  if (corpus && corpus.length) return pickSentences(rng, corpus, new Map(), { minChars: chars }).join(' ');
   const parts: string[] = [];
   let len = 0;
   const next = () => pick(rng, WORDS);

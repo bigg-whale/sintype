@@ -18,7 +18,11 @@ Requires Node 24 (CI uses 24; earlier versions are untested: UNKNOWN).
 
 ## Data
 
-All history lives in the browser's IndexedDB **for the origin you use** (the live site and `localhost` have separate histories). Use **Data → Export JSON** to back up and **Import JSON** to restore/merge. Nothing is sent over the network.
+History lives in the browser's IndexedDB **for the origin you use**. To never lose it, enable **Data → Free cloud backup**: a private GitHub Gist in your own account, saved after every session and restored on any device (ADR 0004). Manual **Export/Import JSON** also works. Nothing is sent anywhere unless you enable cloud backup.
+
+## Practice text
+
+~10,600 common words (SCOWL) and 9,732 real sentences from public-domain classics (ADR 0005, `src/data/CORPUS_LICENSES.md`). Drills are weighted toward your weakest keys.
 
 ## Status
 

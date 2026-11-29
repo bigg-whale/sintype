@@ -115,3 +115,18 @@ describe('lessons', () => {
     expect(buildLesson('word', createRng(1), analyze([]), [])).toBeNull();
   });
 });
+
+describe('focusKeys', () => {
+  it('keeps only keys at least 40% as weak as the weakest (max 5)', async () => {
+    const { focusKeys } = await import('../src/engine/lessons');
+    const m = new Map([['KeyP', 0.7], ['Semicolon', 0.6], ['KeyE', 0.08], ['KeyQ', 0.3], ['KeyI', 0.05]]);
+    expect([...focusKeys(m).keys()]).toEqual(['KeyP', 'Semicolon', 'KeyQ']);
+    expect(focusKeys(new Map()).size).toBe(0);
+  });
+  it('word drill words then mostly contain the focus keys', async () => {
+    const { focusKeys } = await import('../src/engine/lessons');
+    const weak = focusKeys(new Map([['KeyP', 0.7], ['KeyE', 0.08], ['KeyA', 0.08], ['KeyN', 0.08]]));
+    const words = wordDrill(createRng(9), weak, 1000).split(' ');
+    expect(words.filter((w) => w.includes('p')).length / words.length).toBeGreaterThan(0.6);
+  });
+});

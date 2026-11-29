@@ -110,3 +110,12 @@ Implementation is done inline in the main session (planner recommendation: ~15 t
 | 4 | `normalize()` | Fixed-scale, ADR 0003 | deviation (SPEC undefined) |
 | 5 | Charts | Plain canvas, no uPlot (no new dependency) | SPEC allows either |
 | 6 | Independent review (P1-8) | Not run in this change: NOT DONE; recommended before relying on scores | gap |
+
+## 10. Revision 3 (2026-11-30)
+
+| # | Item | Decision | Source |
+|---|---|---|---|
+| 1 | Corpus | SCOWL 10+20 words + 9.7k public-domain sentences, built offline (ADR 0005); closes rev 2 item 3 | user: "more random lines" |
+| 2 | Durable storage | Secret GitHub Gist backup + storage.persist() (ADR 0004); network egress now exists, opt-in | user: "store data and not lose it, without paying" |
+| 3 | Risk tier | Stays T1: opt-in egress to user's own account; token risk accepted in SECURITY.md | INFERENCE |
+| 4 | Dependencies | No new runtime deps; `wordlist-english` used only offline in a scratch folder | verified |
