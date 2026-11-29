@@ -12,7 +12,7 @@ src/main.ts              Bootstrap: opens IndexedDB, starts App
 src/data/                Static data: fingerMap.ts (code→finger, Shift rule), layout.ts (ANSI rows, char→key), words.ts
 src/engine/              Pure logic, no DOM: types, capture, metrics, rng, stats, generate, lessons
 src/storage/db.ts        idb wrapper: sessions, keyState, settings; export/import
-src/ui/                  DOM: app (router + views + step sequencing), testScreen, keyboard, hands (animated finger overlay), report, charts, dom helper, styles.css
+src/ui/                  DOM: app (router + views + step sequencing), testScreen, keyboard, hands (illustrated hands panel under the keyboard), report, charts, dom helper, styles.css
 tests/                   Vitest suites (+ helpers.ts keystroke simulator)
 .github/workflows/       deploy.yml: check + GitHub Pages deploy
 docs/                    This documentation set

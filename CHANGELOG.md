@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0] - 2026-11-29
+
+### Changed
+- Hands redrawn as illustrated hands (palm, tapered fingers, nails, knuckles, thumbs) in a panel **below** the keyboard instead of an overlay, so key letters are never covered. The active finger lights up in its finger colour, tilts/stretches toward the target key relative to its home key (computed from layout key units), and taps; the opposite pinky reaches for Shift on capitals.
+
 ## [0.6.0] - 2026-11-29
 
 ### Added
